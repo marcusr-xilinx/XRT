@@ -31,7 +31,7 @@ OO_EventTraceExamine::OO_EventTraceExamine( const std::string &_longName, bool _
     , m_device("")
     , m_help(false)
     , m_watch(false)
-    , m_raw(false)
+    , m_raw("")
     , m_version(false)
     , m_watch_mode_offset(0)
 {
@@ -39,7 +39,7 @@ OO_EventTraceExamine::OO_EventTraceExamine( const std::string &_longName, bool _
     ("device,d", boost::program_options::value<decltype(m_device)>(&m_device), "The Bus:Device.Function (e.g., 0000:d8:00.0) device of interest")
     ("help,h", boost::program_options::bool_switch(&m_help), "Help to use this sub-command")
     ("watch", boost::program_options::bool_switch(&m_watch), "Watch event trace data continuously")
-    ("raw", boost::program_options::bool_switch(&m_raw), "Output raw event trace data (no parsing)")
+    ("raw", boost::program_options::value<decltype(m_raw)>(&m_raw), "Raw event trace data output file (no parsing)")
     ("payload-version", boost::program_options::bool_switch(&m_version), "Show event trace version")
   ;
 }
@@ -75,7 +75,7 @@ OO_EventTraceExamine::
 handle_logging(const xrt_core::device* device) const {
   // Load configuration unless raw mode is requested
   std::unique_ptr<smi::event_trace_config> config;
-  if (!m_raw) {
+  if (m_raw.empty()) {
     try {
       config = smi::event_trace_config::create_from_device(device);
     } catch (const std::exception& e) {
@@ -85,12 +85,12 @@ handle_logging(const xrt_core::device* device) const {
   }
 
   // Handle raw mode version display
-  if (m_raw) {
+  if (!m_raw.empty()) {
     dump_raw_version(device);
   }
 
   if (m_watch) {
-    if (!m_raw && config) {
+    if (m_raw.empty() && config) {
       auto parser = smi::event_trace_parser::create_from_config(config, device);
       std::cout << add_header();
       
@@ -103,10 +103,10 @@ handle_logging(const xrt_core::device* device) const {
       auto report_generator = [this](const xrt_core::device* dev) -> std::string {
         return generate_raw_logs(dev, true);
       };
-      smi_watch_mode::run_watch_mode(device, std::cout, report_generator);
+      smi_watch_mode::run_watch_mode(device, std::cout /*m_raw_stream*/, report_generator);
     }
   } else {
-    if (m_raw || !config) {
+    if (!m_raw.empty() || !config) {
       std::cout << generate_raw_logs(device, false);
     } else {
       std::cout << "Event Trace Logs\n";
@@ -172,7 +172,7 @@ generate_raw_logs(const xrt_core::device* dev,
     // Simply print the raw payload data
     auto* data_ptr = static_cast<const uint8_t*>(data_buf.data);
     
-    ss.write(reinterpret_cast<const char*>(data_ptr), static_cast<std::streamsize>(data_buf.size));
+    m_raw_stream.write(reinterpret_cast<const char*>(data_ptr), static_cast<std::streamsize>(data_buf.size));
   } 
   catch (const std::exception& e) {
     ss << "Error retrieving raw event trace data: " << e.what() << "\n";
@@ -204,7 +204,7 @@ dump_raw_version(const xrt_core::device* device) const
   
   // Cast version to char* and dump the raw bytes
   std::string version_str(reinterpret_cast<const char*>(&version), sizeof(version));
-  std::cout << version_str;
+  m_raw_stream.write(version_str.c_str(), version_str.size());
 }
 
 void
@@ -248,6 +248,15 @@ OO_EventTraceExamine::execute(const SubCmdOptions& _options) const
   if (m_version) {
     handle_version(device.get());
     return;
+  }
+
+  if (!m_raw.empty()) {
+    m_raw_stream.open(m_raw, std::ios::binary);
+
+    if (m_raw_stream.rdstate() != std::ios_base::goodbit) {
+      std::cerr << boost::format("ERROR: failed to open %s\n") % m_raw;
+      throw xrt_core::error(std::errc::operation_canceled);
+    }
   }
 
   // Handle watch mode or default dump action

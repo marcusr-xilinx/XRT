@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include <fstream>
+
 #include "core/common/device.h"
 #include "tools/common/OptionOptions.h"
 #include "EventTrace/EventTraceBase.h"
@@ -20,7 +22,8 @@ private:
   std::string m_device;
   bool m_help;
   bool m_watch;
-  bool m_raw;
+  std::string m_raw;
+  mutable std::ofstream m_raw_stream;
   bool m_version;
   mutable uint64_t m_watch_mode_offset;
 
